@@ -20,6 +20,7 @@
 #if defined(__x86_64__) || defined(_M_X64)
 #include <immintrin.h>
 #include <simde/x86/avx2.h>
+#include <simde/x86/fma.h>
 #elif defined(__aarch64__) || defined(_M_ARM64)
 #include <simde/arm/neon.h>
 #endif
@@ -36,7 +37,7 @@ using std::views::enumerate;
 #endif
 
 #ifndef _MM_SHUFFLE
-#define _MM_SHUFFLE(A, B, C, D) (A | (B<<2) | (C<<4) | (D<<6))
+#define _MM_SHUFFLE(D, C, B, A) (A | (B<<2) | (C<<4) | (D<<6))
 #endif
 
 #ifdef max
@@ -336,8 +337,8 @@ namespace FlexKit
 		auto t2 = simde_mm_shuffle_ps(a, a, _MM_SHUFFLE(0, 1, 0, 2));
 		auto t3 = simde_mm_shuffle_ps(b, b, _MM_SHUFFLE(0, 0, 2, 1));
 
-		simde__m128 temp2 = simde_mm_mul_ps(t2, t3);
-		simde__m128 res = simde_mm_sub_ps(temp1, temp2);
+		simde__m128 temp2	= simde_mm_mul_ps(t2, t3);
+		simde__m128 res		= simde_mm_sub_ps(temp1, temp2);
 
 		return res;
 	}
@@ -349,7 +350,7 @@ namespace FlexKit
 	/************************************************************************************************/
 
 
-	FLEXKITAPI struct float2
+	struct float2
 	{
 	public:
 		constexpr float2() noexcept : x(0), y(0) {}
@@ -553,17 +554,56 @@ namespace FlexKit
 		return x == 1 ? 0 : floorlog2(x - 1) + 1;
 	}
 	
+	template<bool Condition, typename TY_A, typename TY_B>
+	struct ConditionalType {};
+
+	template<typename TY_A, typename TY_B>
+	struct ConditionalType<true, TY_A, TY_B>
+	{
+		using Type = TY_A;
+	};
+
+	template<typename TY_A, typename TY_B>
+	struct ConditionalType<false, TY_A, TY_B>
+	{
+		using Type = TY_B;
+	};
+
+	template<bool Condition, typename TY_A, typename TY_B>
+	using ConditionalType_t = ConditionalType<Condition, TY_A, TY_B>::Type;
+
+	struct Empty {};
 
 	template<typename TY, size_t SIZE, bool PAD>
 	struct VectorData
 	{
+		static constexpr size_t GetPadding() noexcept
+		{
+			if (PAD)
+			{
+				if (SIZE % 4 == 0)
+					return 0;
+				else
+					return 4 - (SIZE % 4);
+			}
+			else return 0;
+		}
+
+		VectorData() requires(GetPadding() != 0)
+		{
+			if (SIZE % 4 != 0)
+				for (size_t i = 0; i < GetPadding(); i++)
+					Vector[SIZE + i] = 0.0;
+		}
+
+		VectorData() requires(GetPadding() == 0) = default;
+
 		union
 		{
-			TY Vector[SIZE];
+			TY Vector[SIZE + GetPadding()];
 		};
 
-
-		auto GetSIMD() const
+		auto GetSIMD(size_t idx = 0) const
 		{
 			if constexpr (!PAD)
 			{
@@ -574,13 +614,13 @@ namespace FlexKit
 				return simde_mm_load_ps((float*)&temp);
 			}
 			else
-				return simde_mm_loadr_ps(Vector);
+				return simde_mm_load_ps(Vector + 4 * idx);
 		}
 
-		auto SetSIMD(const simde__m128& v)
+		auto SetSIMD(const simde__m128& v, size_t idx = 0)
 		{
 			auto temp = simde_mm_shuffle_ps(v, v, SIMDE_MM_SHUFFLE(3, 2, 1, 0));
-			memcpy(Vector, temp, sizeof(Vector));
+			memcpy(Vector + 4 * idx, &(temp), sizeof(Vector));
 		}
 	};
 
@@ -601,7 +641,7 @@ namespace FlexKit
 		};
 
 
-		auto GetSIMD() const noexcept
+		auto GetSIMD(size_t idx = 0) const noexcept
 		{
 			TY temp[16 / (sizeof(TY))];
 			memset(&temp, 0, sizeof(Vector));
@@ -610,7 +650,7 @@ namespace FlexKit
 			return simde_mm_loadr_ps((float*)&temp);
 		}
 
-		auto SetSIMD(const simde__m128& v) noexcept
+		auto SetSIMD(const simde__m128& v, size_t idx = 0) noexcept
 		{
 			if (PAD)
 				simde_mm_store_ps(Vector, v);
@@ -626,7 +666,7 @@ namespace FlexKit
 	{
 		union
 		{
-			TY Vector[PAD ? 4 : 1];
+			TY Vector[PAD ? 4 : 2];
 
 			struct {
 				TY x, y;
@@ -638,7 +678,7 @@ namespace FlexKit
 		};
 
 
-		auto GetSIMD() const noexcept
+		auto GetSIMD(size_t idx = 0) const noexcept
  		{
 			TY temp[16 / (sizeof(TY))];
 			memset(&temp, 0, sizeof(Vector));
@@ -647,32 +687,11 @@ namespace FlexKit
 			return simde_mm_loadr_ps((float*)&temp);
 		}
 
-		auto SetSIMD(const simde__m128& vin) noexcept
+		auto SetSIMD(const simde__m128& vin, size_t idx = 0) noexcept
 		{
 			memcpy(&Vector, &vin, sizeof(TY) * 2);
 		}
 	};
-
-
-	template<bool Condition, typename TY_A, typename TY_B>
-	struct ConditionalType{};
-
-	template<typename TY_A, typename TY_B>
-	struct ConditionalType<true, TY_A, TY_B>
-	{
-		using Type = TY_A;
-	};
-
-	template<typename TY_A, typename TY_B>
-	struct ConditionalType<false, TY_A, TY_B>
-	{
-		using Type = TY_B;
-	};
-
-	template<bool Condition, typename TY_A, typename TY_B>
-	using ConditionalType_t = ConditionalType<Condition, TY_A, TY_B>::Type;
-
-	struct Empty{};
 
 	template<typename TY, bool PAD>
 	struct VectorData<TY, 3, PAD>
@@ -693,7 +712,7 @@ namespace FlexKit
 			};
 		};
 
-		auto GetSIMD() const noexcept
+		auto GetSIMD(size_t idx = 0) const noexcept
 		{
 			if constexpr (PAD)
 				return m128;
@@ -701,7 +720,7 @@ namespace FlexKit
 				return simde_mm_loadr_ps((float*)&Vector);
 		}
 
-		auto SetSIMD(simde__m128 vin) noexcept
+		auto SetSIMD(simde__m128 vin, size_t idx = 0) noexcept
 		{
 			if constexpr(PAD)
 				m128 = vin;
@@ -729,12 +748,12 @@ namespace FlexKit
 			};
 		};
 
-		auto GetSIMD() const noexcept
+		auto GetSIMD(size_t idx = 0) const noexcept
 		{
 			return m128;
 		}
 
-		auto SetSIMD(simde__m128& vin) noexcept
+		auto SetSIMD(simde__m128& vin, size_t idx = 0) noexcept
 		{
 			m128 = vin;
 		}
@@ -755,11 +774,11 @@ namespace FlexKit
 		{
 			auto halp =
 				[&]<int i = 0>
-				{
-					Vector[i] = static_cast<TY>(std::get<i>(tuple));
-				};
+			{
+				Vector[i] = static_cast<TY>(std::get<i>(tuple));
+			};
 
-			(halp.template operator()<ints>(), ...);
+			(halp.template operator() < ints > (), ...);
 		}
 
 		template<typename TY_vect, int ... ints>
@@ -773,9 +792,9 @@ namespace FlexKit
 		{
 			auto extractElements =
 				[&]<size_t ... indices>(std::index_sequence<indices...>)
-				{
-					return std::forward_as_tuple(vectorValue[indices]...);
-				};
+			{
+				return std::forward_as_tuple(vectorValue[indices]...);
+			};
 
 			return extractElements(std::make_index_sequence<T::size()>());
 		}
@@ -812,7 +831,7 @@ namespace FlexKit
 
 		constexpr Vect(TY n) noexcept
 		{
-			for(auto& e : Vector )
+			for (auto& e : Vector)
 				e = n;
 		}
 
@@ -827,7 +846,7 @@ namespace FlexKit
 		template<typename TY_2>
 		constexpr Vect(Vect<SIZE, TY_2> in) noexcept
 		{
-			for (size_t I=0; I<SIZE; ++I)
+			for (size_t I = 0; I < SIZE; ++I)
 				Vector[I] = static_cast<TY>(in[I]);
 		}
 
@@ -837,10 +856,10 @@ namespace FlexKit
 		{
 			static_assert(sizeof ... (args) <= SIZE, "Input value count must be less than container size!");
 
-			const auto			tuple		= BuildTuple(args...);
-			constexpr size_t	valueCount	= std::tuple_size_v<decltype(tuple)>;
-			const auto			indexes		= std::make_integer_sequence<int, valueCount>{};
-			
+			const auto			tuple = BuildTuple(args...);
+			constexpr size_t	valueCount = std::tuple_size_v<decltype(tuple)>;
+			const auto			indexes = std::make_integer_sequence<int, valueCount>{};
+
 			helper(tuple, indexes);
 		}
 
@@ -861,7 +880,7 @@ namespace FlexKit
 		[[nodiscard]] constexpr TY Dot(const Vect<SIZE, TY_i, RHS_PAD>& rhs) const noexcept requires ((RHS_PAD == false) || (PAD == false))
 		{
 			TY dotproduct = 0;
-			for( size_t i = 0; i < SIZE; ++i )
+			for (size_t i = 0; i < SIZE; ++i)
 				dotproduct += rhs[i] * Vector[i];
 
 			return dotproduct;
@@ -876,7 +895,7 @@ namespace FlexKit
 
 			constexpr auto mask = []
 				{
-					switch(SIZE)
+					switch (SIZE)
 					{
 					case 1:
 						return 0x1F;
@@ -925,7 +944,7 @@ namespace FlexKit
 		}
 
 
-		[[nodiscard]] constexpr TY Magnitude(const THISTYPE& ) noexcept
+		[[nodiscard]] constexpr TY Magnitude(const THISTYPE&) noexcept
 		{
 			if consteval
 			{
@@ -939,13 +958,13 @@ namespace FlexKit
 			{
 				if constexpr ((SIZE == 4) && std::is_same_v<float, TY>)
 				{
-					auto& v		= GetSIMD();
-					auto sq		= simde_mm_mul_ps(v, v);
-					auto a		= simde_mm_hadd_ps(sq, sq);
-					auto hsum	= simde_mm_hadd_ps(a, a);
-					auto rsqrt	= simde_mm_rsqrt_ps(hsum);
-					auto m		= simde_mm_mul_ps(hsum, rsqrt);
-					auto s		= simde_mm_cvtss_f32(m);
+					auto& v = GetSIMD();
+					auto sq = simde_mm_mul_ps(v, v);
+					auto a = simde_mm_hadd_ps(sq, sq);
+					auto hsum = simde_mm_hadd_ps(a, a);
+					auto rsqrt = simde_mm_rsqrt_ps(hsum);
+					auto m = simde_mm_mul_ps(hsum, rsqrt);
+					auto s = simde_mm_cvtss_f32(m);
 					return s;
 				}
 				else
@@ -963,15 +982,15 @@ namespace FlexKit
 		[[nodiscard]] constexpr TY Norm(unsigned int exp = 2) noexcept
 		{
 			TY sum = 0;
-			for( auto element : Vector )
+			for (auto element : Vector)
 			{
 				TY product = 0;
-				for( size_t i = 0; i < SIZE; i++ )
+				for (size_t i = 0; i < SIZE; i++)
 					product *= element;
-				sum += product;	
+				sum += product;
 			}
 
-			return pow( sum, 1/SIZE );
+			return pow(sum, 1 / SIZE);
 		}
 
 
@@ -987,15 +1006,15 @@ namespace FlexKit
 			}
 			else
 			{
-				if constexpr ((SIZE == 4) && std::is_same_v<float, TY>)
+				if constexpr ((SIZE % 4 == 0) && std::is_same_v<float, TY>)
 				{
-					auto v		= GetSIMD();
-					auto sq		= simde_mm_mul_ps(v, v);
-					auto a		= simde_mm_hadd_ps(sq, sq);
-					auto hsum	= simde_mm_hadd_ps(a, a);
-					auto rsqrt  = simde_mm_rsqrt_ps(hsum);
-					auto m		= simde_mm_mul_ps(hsum, rsqrt);
-					auto s		= simde_mm_cvtss_f32(m);
+					auto v = GetSIMD();
+					auto sq = simde_mm_mul_ps(v, v);
+					auto a = simde_mm_hadd_ps(sq, sq);
+					auto hsum = simde_mm_hadd_ps(a, a);
+					auto rsqrt = simde_mm_rsqrt_ps(hsum);
+					auto m = simde_mm_mul_ps(hsum, rsqrt);
+					auto s = simde_mm_cvtss_f32(m);
 					return s;
 				}
 				else
@@ -1008,6 +1027,12 @@ namespace FlexKit
 				}
 			}
 		}
+
+		[[nodiscard]] constexpr TY MagnitudeSq() noexcept
+		{
+			return ((*this) * (*this)).Sum();
+		}
+
 
 
 		constexpr		TY& at(const size_t index) noexcept
@@ -1041,14 +1066,29 @@ namespace FlexKit
 
 		[[nodiscard]] constexpr TY Sum() const noexcept
 		{
-			TY sum = 0;
-			for( auto element : Vector )
-				sum += element;
-			return sum;
+			if (PAD)
+			{
+				auto vsum = GetSIMD(0);
+				const size_t end = SIZE / 4 + ((SIZE % 4 == 0) ? 0 : 1);
+				for (auto i = 1; i < end; i++)
+					vsum = simde_mm_add_ps(vsum, GetSIMD(i));
+
+				auto a = simde_mm_hadd_ps(vsum, vsum);
+				auto b = simde_mm_hadd_ps(a, a);
+
+				return simde_mm_cvtss_f32(b);
+			}
+			else
+			{
+				TY sum = 0;
+				for (auto element : Vector)
+					sum += element;
+				return sum;
+			}
 		}
 
 
-		template<int ... ints> 
+		template<int ... ints>
 		constexpr auto _ceil_helper(const std::integer_sequence<int, ints...> x) const noexcept
 		{
 			return Vect{ ::ceil(Vector[ints])... };
@@ -1102,10 +1142,48 @@ namespace FlexKit
 
 		[[nodiscard]] constexpr TY Product() const noexcept
 		{
-			TY Product = 1;
-			for( auto element : Vector )
-				Product *= element;
-			return Product;
+			if (PAD)
+			{
+				auto vproduct = GetSIMD(0);
+				const size_t end = SIZE / 4;
+				for (auto i = 1; i < end; i++)
+					vproduct = simde_mm_mul_ps(vproduct, GetSIMD(i));
+
+				if (SIZE % 4 != 0)
+				{
+					constexpr auto m = []()
+						{
+							switch (SIZE % 4)
+							{
+							case 1:
+								return 0x0E;
+							case 2:
+								return 0x0C;
+							case 3:
+								return 0x08;
+							default:
+								return 0x00;
+							}
+						}();
+
+					auto t = GetSIMD(end);
+					auto y = simde_mm_blend_ps(t, simde_mm_set_ps1(1), m);
+					vproduct = simde_mm_mul_ps(vproduct, y);
+				}
+
+				auto a = simde_mm_shuffle_ps(vproduct, vproduct, _MM_SHUFFLE(2, 3, 0, 1));
+				auto b = simde_mm_mul_ps(a, vproduct);
+				auto c = simde_mm_shuffle_ps(b, b, _MM_SHUFFLE(0, 0, 0, 2));
+				auto d = simde_mm_mul_ps(b, c);
+				return simde_mm_cvtss_f32(d);
+			}
+			else
+			{
+				TY Product = 1;
+				for (auto element : Vector)
+					Product *= element;
+				return Product;
+			}
 		}
 
 
@@ -1115,7 +1193,7 @@ namespace FlexKit
 			THISTYPE temp = *this;
 			for (auto I = 0; I < SIZE; ++I)
 				temp[I] += rhs[I];
-			
+
 			return temp;
 		}
 
@@ -1130,21 +1208,61 @@ namespace FlexKit
 		}
 
 
-		constexpr THISTYPE& operator += (const Vector_t auto& in) noexcept
+		THISTYPE& operator += (const Vector_t auto& rhs) noexcept
 		{
-			for (auto I = 0; I < SIZE; ++I)
-				Vector[I] += in[I];
-			
-			return *this;
+			if (PAD || (SIZE % 4 == 0))
+			{
+				const size_t end = SIZE / 4 + ((SIZE % 4 == 0) ? 0 : 1);
+				for (auto I = 0; I < end; ++I)
+				{
+					auto a = GetSIMD(I);
+					auto b = rhs.GetSIMD(I);
+					auto c = simde_mm_add_ps(a, b);
+
+					SetSIMD(c, I);
+				}
+				return *this;
+			}
+			else
+			{
+				for (size_t i = 0; i < SIZE; i++)
+					Vector[i] += rhs[i];
+
+				return *this;
+			}
 		}
 
+		THISTYPE& MAdd (const Vector_t auto& V_a, const Vector_t auto& V_b) noexcept
+		{
+			if (PAD || (SIZE % 4 == 0))
+			{
+				const size_t end = SIZE / 4 + ((SIZE % 4 == 0) ? 0 : 1);
+				for (auto I = 0; I < end; ++I)
+				{
+					auto v = GetSIMD(I);
+					auto a = V_a.GetSIMD(I);
+					auto b = V_b.GetSIMD(I);
+					auto c = simde_mm_fmadd_ps(a, b, v);
+
+					SetSIMD(c, I);
+				}
+				return *this;
+			}
+			else
+			{
+				for (size_t i = 0; i < SIZE; i++)
+					Vector[i] += V_a[i] * V_b[i];
+
+				return *this;
+			}
+		}
 
 		constexpr THISTYPE operator - (const Vector_t auto& in) const noexcept
 		{
 			THISTYPE temp = *this;
 			for (auto I = 0; I < SIZE; ++I)
 				temp[I] -= in[I];
-			
+
 			return temp;
 		}
 
@@ -1160,11 +1278,11 @@ namespace FlexKit
 
 
 		template<typename TY_2>
-		constexpr THISTYPE& operator -= ( const Vect<SIZE, TY_2>& in ) noexcept
+		constexpr THISTYPE& operator -= (const Vect<SIZE, TY_2>& in) noexcept
 		{
 			for (auto I = 0; I < SIZE; ++I)
 				Vector[I] -= in[I];
-			
+
 			return *this;
 		}
 
@@ -1174,7 +1292,7 @@ namespace FlexKit
 		{
 			for (auto I = 0; I < SIZE; ++I)
 				Vector[I] = in[I];
-			
+
 			return *this;
 		}
 
@@ -1211,11 +1329,30 @@ namespace FlexKit
 
 		constexpr THISTYPE operator * (const Vector_t auto& rhs) const noexcept
 		{
-			THISTYPE temp = *this;
-			for (auto I = 0; I < SIZE; ++I)
-				temp[I] *= rhs[I];
+			if (PAD || (SIZE % 4 == 0))
+			{
+				THISTYPE result;
 
-			return temp;
+				const size_t end = SIZE / 4 + ((SIZE % 4 == 0) ? 0 : 1);
+				for (auto I = 0; I < end; ++I)
+				{
+					auto a = GetSIMD(I);
+					auto b = rhs.GetSIMD(I);
+					auto c = simde_mm_mul_ps(a, b);
+
+					result.SetSIMD(c, I);
+				}
+				return result;
+			}
+			else
+			{
+				THISTYPE result = *this;
+
+				for (size_t i = 0; i < SIZE; i++)
+					result[i] *= rhs[i];
+
+				return result;
+			}
 		}
 
 		template<typename TY_2>
@@ -1262,13 +1399,13 @@ namespace FlexKit
 
 
 		template<typename TY_2>
-		constexpr THISTYPE& operator = ( const std::initializer_list<TY_2>& il ) noexcept
+		constexpr THISTYPE& operator = (const std::initializer_list<TY_2>& il) noexcept
 		{
 			size_t itr = 0;
-			for( auto n : il )
+			for (auto n : il)
 			{
 				Vector[itr++] = n;
-				if( itr > SIZE )
+				if (itr > SIZE)
 					break;
 			}
 			return *this;
@@ -1297,7 +1434,7 @@ namespace FlexKit
 		}
 
 
-		constexpr THISTYPE operator << (const THISTYPE sl) const noexcept 
+		constexpr THISTYPE operator << (const THISTYPE sl) const noexcept
 		{
 			THISTYPE v = *this;
 
@@ -1354,12 +1491,12 @@ namespace FlexKit
 			{
 				if constexpr ((SIZE == 4) && std::is_same_v<float, TY>)
 				{
-					auto v		= GetSIMD();
-					auto sq		= simde_mm_mul_ps(v, v);
-					auto a		= simde_mm_hadd_ps(sq, sq);
-					auto vsum	= simde_mm_hadd_ps(a, a);
-					auto rsqr	= simde_mm_rsqrt_ps(vsum);
-					auto res	= simde_mm_mul_ps(v, simde_mm_shuffle_ps(rsqr, rsqr, _MM_SHUFFLE(0, 0, 0, 0)));
+					auto v = GetSIMD();
+					auto sq = simde_mm_mul_ps(v, v);
+					auto a = simde_mm_hadd_ps(sq, sq);
+					auto vsum = simde_mm_hadd_ps(a, a);
+					auto rsqr = simde_mm_rsqrt_ps(vsum);
+					auto res = simde_mm_mul_ps(v, simde_mm_shuffle_ps(rsqr, rsqr, _MM_SHUFFLE(0, 0, 0, 0)));
 
 					return res;
 				}
@@ -1381,7 +1518,7 @@ namespace FlexKit
 		}
 
 
-		constexpr THISTYPE& Normalize () noexcept
+		constexpr THISTYPE& Normalize() noexcept
 		{
 			if consteval
 			{
@@ -1398,12 +1535,12 @@ namespace FlexKit
 			{
 				if constexpr ((SIZE == 4) && std::is_same_v<float, TY>)
 				{
-					auto v		= GetSIMD();
-					auto sq		= simde_mm_mul_ps(v, v);
-					auto a		= simde_mm_hadd_ps(sq, sq);
-					auto vsum	= simde_mm_hadd_ps(a, a);
-					auto rsqr	= simde_mm_rsqrt_ps(vsum);
-					auto res	= simde_mm_mul_ps(v, simde_mm_shuffle_ps(rsqr, rsqr, _MM_SHUFFLE(0, 0, 0, 0)));
+					auto v = GetSIMD();
+					auto sq = simde_mm_mul_ps(v, v);
+					auto a = simde_mm_hadd_ps(sq, sq);
+					auto vsum = simde_mm_hadd_ps(a, a);
+					auto rsqr = simde_mm_rsqrt_ps(vsum);
+					auto res = simde_mm_mul_ps(v, simde_mm_shuffle_ps(rsqr, rsqr, _MM_SHUFFLE(0, 0, 0, 0)));
 
 					SetSIMD(res);
 				}
@@ -1451,12 +1588,100 @@ namespace FlexKit
 		{
 			THISTYPE zero;
 
-			for(auto& element : zero.Vector)
+			for (auto& element : zero.Vector)
 				element = static_cast<TY>(0);
 
 			return zero;
 		}
 
+		constexpr static THISTYPE One() noexcept
+		{
+			THISTYPE zero;
+
+			for (auto& element : zero.Vector)
+				element = static_cast<TY>(1);
+
+			return zero;
+		}
+
+		constexpr static THISTYPE BroadcastScaler(TY s) noexcept
+		{
+			THISTYPE zero;
+
+			for (auto& element : zero.Vector)
+				element = s;
+
+			return zero;
+		}
+
+		template<int ... ints>
+		static constexpr void simdhelper_internal(const std::index_sequence<ints...>&, const auto& action) noexcept
+		{
+			(action.template operator()<ints>(), ...);
+		}
+
+		static constexpr void simdhelper(const auto& action) noexcept
+		{
+			constexpr size_t end = SIZE / 4 + (PAD && (SIZE % 4 != 0) ? 1 : 0);
+			simdhelper_internal(std::make_index_sequence<end>(), action);
+		}
+
+		template<uint32_t idx>
+		THISTYPE BroadcastElement() const noexcept
+		{
+			if (PAD || SIZE % 4 == 0)
+			{
+				THISTYPE result;
+
+				auto helper = 
+					[&]<int i>() 
+					{
+						constexpr auto m = _MM_SHUFFLE(idx % 4, idx % 4, idx % 4, idx % 4);
+
+						constexpr auto m2 = [&]() -> uint32_t
+							{
+								switch ((i * 4) % 4)
+								{
+								case 1:
+									return 0b0110;
+								case 2:
+									return 0b1100;
+								case 3:
+									return 0b1000;
+								default:
+									return 0;
+								}
+							}();
+
+						auto a = GetSIMD(idx / 4);
+						auto shuffled = simde_mm_shuffle_ps(a, a, m);
+						
+						if (i >= SIZE / 4)
+						{
+							shuffled = simde_mm_blend_ps(
+								a,
+								simde_mm_set1_ps(0.0),
+								m2);
+						}
+
+						result.SetSIMD(shuffled, i);
+					};
+
+				simdhelper(helper);
+					
+
+				return result;
+			}
+			else
+			{
+				THISTYPE result = *this;
+
+				for (size_t i = 0; i < SIZE; i++)
+					result[i] = (*this)[idx];
+
+				return result;
+			}
+		}
 
 		constexpr static const size_t size() noexcept
 		{
@@ -1492,25 +1717,11 @@ namespace FlexKit
 		}
 	};
 
-	/************************************************************************************************/
-
-
-	template<typename TY_S, unsigned int ELEMENT_COUNT = 1>
-	[[nodiscard]] constexpr Vect<ELEMENT_COUNT, TY_S> operator* (const Vect<ELEMENT_COUNT, TY_S> lhs, const Vect<ELEMENT_COUNT, TY_S> rhs)// vector multiply
-	{
-		Vect<ELEMENT_COUNT, TY_S> V_out;
-
-		for (std::size_t i = 0; i < rhs.size(); ++i)
-			V_out[i] = lhs[i] * rhs[i];
-
-		return V_out;
-	}
-
 
 	/************************************************************************************************/
 
 
-	FLEXKITAPI template<typename TY_S, typename TY_Vs, size_t ELEMENT_COUNT = 1>
+	template<Scaler_t TY_S, typename TY_Vs, size_t ELEMENT_COUNT = 1>
 	[[nodiscard]] constexpr Vect<ELEMENT_COUNT, TY_Vs> operator * (TY_S scaler, const Vect<ELEMENT_COUNT, TY_Vs>& v)// scaler multiply
 	{
 		auto V_out = v;
@@ -1525,8 +1736,8 @@ namespace FlexKit
 	/************************************************************************************************/
 
 
-	FLEXKITAPI template<typename TY_S, typename TY_Vs, size_t ELEMENT_COUNT = 1>
-	[[nodiscard]] constexpr Vect<ELEMENT_COUNT, TY_Vs> operator * (const Vect<ELEMENT_COUNT, TY_Vs>& v, TY_S scaler)// scaler multiply
+	template<Scaler_t TY_S, Vector_t TY_Vs, bool TY_pad, size_t ELEMENT_COUNT = 1>
+	[[nodiscard]] constexpr Vect<ELEMENT_COUNT, TY_Vs> operator * (const Vect<ELEMENT_COUNT, TY_Vs, TY_pad>& v, TY_S scaler)// scaler multiply
 	{
 		auto V_out = v;
 
@@ -1539,7 +1750,7 @@ namespace FlexKit
 	/************************************************************************************************/
 
 
-	FLEXKITAPI template<typename TY_S, typename TY_Vs, size_t ELEMENT_COUNT = 1>
+	template<Scaler_t TY_S, Vector_t TY_Vs, size_t ELEMENT_COUNT = 1>
 	[[nodiscard]] constexpr Vect<ELEMENT_COUNT, TY_Vs> operator / (const Vect<ELEMENT_COUNT, TY_Vs>& v, TY_S scaler)// scaler multiply
 	{
 		auto V_out = v;
@@ -1554,7 +1765,7 @@ namespace FlexKit
 	/************************************************************************************************/
 
 
-	FLEXKITAPI template<typename TY_Vs, size_t ELEMENT_COUNT = 1>
+	template<typename TY_Vs, size_t ELEMENT_COUNT = 1>
 	[[nodiscard]] constexpr Vect<ELEMENT_COUNT, TY_Vs> operator / (const Vect<ELEMENT_COUNT, TY_Vs>& v1, const Vect<ELEMENT_COUNT, TY_Vs>& v2)// scaler multiply
 	{
 		auto V_out = v1;
@@ -1565,7 +1776,7 @@ namespace FlexKit
 		return V_out;
 	}
 
-	FLEXKITAPI template<typename TY_Vs, size_t ELEMENT_COUNT = 1>
+	template<typename TY_Vs, size_t ELEMENT_COUNT = 1>
 	[[nodiscard]] constexpr Vect<ELEMENT_COUNT, TY_Vs> operator - (const Vect<ELEMENT_COUNT, TY_Vs>& v)// 
 	{
 		TY_Vs V_out;
@@ -1607,14 +1818,12 @@ namespace FlexKit
 	/************************************************************************************************/
 
 
-
 	template<typename TY_> float2 operator + (const float2& LHS, const Vect<2, TY_>& RHS) noexcept { return{ (float)(LHS.x + RHS[0]), (float)(LHS.y + RHS[1]) };}
 	template<typename TY_> float2 operator - (const float2& LHS, const Vect<2, TY_>& RHS) noexcept { return{ (float)(LHS.x - RHS[0]), (float)(LHS.y - RHS[1]) };}
 	template<typename TY_> float2 operator * (const float2& LHS, const Vect<2, TY_>& RHS) noexcept { return{ (float)(LHS.x * RHS[0]), (float)(LHS.y * RHS[1]) };}
 	template<typename TY_> float2 operator / (const float2& LHS, const Vect<2, TY_>& RHS) noexcept { return{ (float)(LHS.x / RHS[0]), (float)(LHS.y / RHS[1]) };}
 
 	template<typename TY_> Vect<2, TY_> operator * (const Vect<2, TY_> LHS, const float2 RHS) noexcept { return{ (TY_)(LHS[0] * RHS[0]), (TY_)(LHS[1] * RHS[1]) }; }
-
 
 	inline float2 operator * (const float   lhs, const float2 rhs) noexcept  { return float2{ lhs, lhs } * rhs; }
 
@@ -2037,59 +2246,31 @@ namespace FlexKit
 
 	using float3 = Vect<3, float, true>;
 
-	FLEXKITAPI const float3 BLACK	= float3(0.0f, 0.0f, 0.0f);
-	FLEXKITAPI const float3 WHITE	= float3(1.0f, 1.0f, 1.0f);
-	FLEXKITAPI const float3 RED	    = float3(1.0f, 0.0f, 0.0f);
-	FLEXKITAPI const float3 BLUE	= float3(0.0f, 0.0f, 1.0f);
-	FLEXKITAPI const float3 GREEN	= float3(0.0f, 1.0f, 0.0f);
-	FLEXKITAPI const float3 PURPLE	= float3(1.0f, 0.0f, 1.0f);
+	const float3 BLACK	= float3(0.0f, 0.0f, 0.0f);
+	const float3 WHITE	= float3(1.0f, 1.0f, 1.0f);
+	const float3 RED	= float3(1.0f, 0.0f, 0.0f);
+	const float3 BLUE	= float3(0.0f, 0.0f, 1.0f);
+	const float3 GREEN	= float3(0.0f, 1.0f, 0.0f);
+	const float3 PURPLE	= float3(1.0f, 0.0f, 1.0f);
 
 
-	FLEXKITAPI template<typename TY>
+	template<typename TY>
 	TY clamp(const TY min, const TY v, const TY max) noexcept
 	{
 		return Min(Max(min, v), max);
 	}
 
 
-	FLEXKITAPI inline float saturate(float x) noexcept
-	{
-		return clamp(0.0f, x, 1.0f);
-	}
-
-
-	FLEXKITAPI inline float3 saturate(float3 v) noexcept
-	{
-		float3 out = v;
-		v.x = Min(Max(v.x, 0.0f), 1.0f);
-		v.y = Min(Max(v.y, 0.0f), 1.0f);
-		v.z = Min(Max(v.z, 0.0f), 1.0f);
-
-		return out;
-	}
+	float saturate(float x) noexcept;
+	float3 saturate(float3 v) noexcept;
+	float3 TripleProduct(const float3 A, const float3 B, const float3 C) noexcept;
+	float3 operator* (float s, float3 V) noexcept;
+	float3 RotateVectorAxisAngle(float3 N, float a, float3 V) noexcept;
 
 
 	/************************************************************************************************/
 
 
-	inline float3 TripleProduct(const float3 A, const float3 B, const float3 C) noexcept
-	{
-		return (B - A).cross(C - A);
-	}
-
-
-
-	/************************************************************************************************/
-
-
-	inline float3 operator* (float s, float3 V)
-	{
-		return V * s;
-	}
-
-
-	inline float3 RotateVectorAxisAngle( float3 N, float a, float3 V ) { return V*cos(a) + (V.dot(N) * N * (1-cos(a)) + (N.cross(V)*sin(a)));	}
-	
 #if 0
 	union alignas(16) float4
 	{
@@ -2432,49 +2613,51 @@ namespace FlexKit
 	union alignas(16) Quaternion
 	{
 	public:
-		inline Quaternion() {}
-		inline Quaternion(simde__m128 in) { floats = in; }
+		constexpr Quaternion() {}
+		constexpr Quaternion(simde__m128 in) { floats = in; }
 
 
-		inline explicit Quaternion(const float3& vector, float scaler)
+		constexpr explicit Quaternion(const float3& vector, float scaler)
 		{
-#if USING(FASTMATH)
-			floats = simde_mm_set_ps(scaler, vector[2], vector[1],vector[0]);
-#else
-			x = vector[0];
-			y = vector[1];
-			z = vector[2];
-			w = scaler;
-#endif
+			if (std::is_constant_evaluated())
+			{
+				x = vector.x;
+				y = vector.y;
+				z = vector.z;
+				w = scaler;
+			}
+			else
+				floats = simde_mm_set_ps(scaler, vector[2], vector[1], vector[0]);
 		}
 
 
-		inline Quaternion(float X, float Y, float Z, float W)
+		constexpr Quaternion(float X, float Y, float Z, float W)
 		{
-#if USING(FASTMATH)
-			floats = simde_mm_set_ps(W, Z, Y, X);
-#else
-			x = X;
-			y = Y;
-			z = Z;
-			w = W;
-#endif
+			if (std::is_constant_evaluated())
+			{
+				x = X;
+				y = Y;
+				z = Z;
+				w = W;
+			}
+			else
+				floats = simde_mm_set_ps(W, Z, Y, X);
 		}
 
 
-		inline explicit Quaternion(float* in)
+		explicit Quaternion(float* in)
 		{
 			simde_mm_store_ps( in, floats );
 		}
 
 
-		inline explicit Quaternion(const Quaternion& in) :
+		constexpr explicit Quaternion(const Quaternion& in) :
 			floats( in.floats )	{}
 
 
-		inline explicit Quaternion( float dX, float dY, float dZ ) // Degrees to Quat
+		explicit Quaternion( float dX, float dY, float dZ ) // Degrees to Quat
 		{
-			FlexKit::Quaternion X, Y, Z;
+			Quaternion X, Y, Z;
 			X.Zero();
 			Y.Zero();
 			Z.Zero();;
@@ -2494,48 +2677,48 @@ namespace FlexKit
 		}
 
 
-		inline Quaternion& operator *= (const Quaternion& rhs ) noexcept
+		constexpr Quaternion& operator *= (const Quaternion& rhs ) noexcept
 		{
 			(*this) = GrassManProduct(*this, rhs);
 			return (*this);
 		}
 
 
-		inline Quaternion& operator = (const Quaternion& rhs) noexcept
+		constexpr Quaternion& operator = (const Quaternion& rhs) noexcept
 		{
 			floats = rhs.floats;
 			return (*this);
 		}
 
 
-		inline Quaternion& operator = (const  simde__m128& rhs ) noexcept
+		constexpr Quaternion& operator = (const  simde__m128& rhs ) noexcept
 		{
 			floats = rhs;
 			return (*this);
 		}
 
 
-		inline Quaternion operator * (const Quaternion& q) const noexcept
+		Quaternion operator * (const Quaternion& q) const noexcept
 		{
 			return GrassManProduct(q, *this);
 		}
 
 
-		inline float& operator [] (const size_t index)			{ return GetElement_ref	(floats, index); }
-		inline float operator  [] (const size_t index) const	{ return GetElement		(floats, index); }
+		float& operator [] (const size_t index)		{ return GetElement_ref	(floats, index); }
+		float operator  [] (const size_t index) const	{ return GetElement		(floats, index); }
 
-		inline float& operator [] (const int index)			{ return GetElement_ref	(floats, index); }
-		inline float operator  [] (const int index) const	{ return GetElement		(floats, index); }
+		float& operator [] (const int index)			{ return GetElement_ref	(floats, index); }
+		float operator  [] (const int index) const	{ return GetElement		(floats, index); }
 
 
-		inline operator		  float* ()			{ return (float*)&floats; }
-		inline operator const float* () const	{ return (float*)&floats; }
-		inline operator		  simde__m128 ()			{ return floats; }
-		inline operator const simde__m128 () const	{ return floats; }
+		constexpr operator		  float* ()				{ return (float*)&floats; }
+		constexpr operator const  float* () const		{ return (float*)&floats; }
+		constexpr operator		  simde__m128 ()		{ return floats; }
+		constexpr operator const simde__m128 () const	{ return floats; }
 
 
 		template< typename Ty_2 >
-		inline Quaternion& operator = ( const float4& rhs )
+		constexpr Quaternion& operator = (const float4& rhs)
 		{
 			x = rhs.x;
 			y = rhs.y;
@@ -2546,114 +2729,126 @@ namespace FlexKit
 		}
 
 
-		inline Quaternion Conjugate() const noexcept
+		constexpr Quaternion Conjugate() const noexcept
 		{
 			Quaternion Conjugate;
-#if USING(FASTMATH)
-			Conjugate = simde_mm_mul_ps(simde_mm_set_ps(1, -1, -1, -1), floats);
-#else
-			Conjugate.x = -x;
-			Conjugate.y = -y;
-			Conjugate.z = -z;
-			Conjugate.w = w;
-#endif
+			if (std::is_constant_evaluated())
+			{
+				Conjugate.x = -x;
+				Conjugate.y = -y;
+				Conjugate.z = -z;
+				Conjugate.w = w;
+			}
+			else
+				Conjugate = simde_mm_mul_ps(simde_mm_set_ps(1, -1, -1, -1), floats);
+			
 			return Conjugate;
 		}
-		inline Quaternion Inverse() const { return  Conjugate(); }
+		constexpr Quaternion Inverse() const { return  Conjugate(); }
 
 
-		inline float dot(Quaternion rhs) const noexcept
+		float dot(Quaternion rhs) const noexcept
 		{ 
 			return V().dot(rhs.V()) + w * rhs.w; 
 		}
 
 
-		inline Quaternion operator / (float denom)		{ return { x / denom , y / denom , z / denom , w / denom }; }
-		inline Quaternion operator + (Quaternion RHS)	{ return { x + RHS.x, y + RHS.y, z + RHS.z, w + RHS.w }; }
+		constexpr Quaternion operator	 / (float denom)		{ return { x / denom , y / denom , z / denom , w / denom }; }
+		constexpr Quaternion operator + (Quaternion RHS)	{ return { x + RHS.x, y + RHS.y, z + RHS.z, w + RHS.w }; }
 
 
-		inline float3 XYZ() const { return float3(x, y, z); }
-		inline float3 V()   const { return float3(x, y, z); }
+		constexpr float3 XYZ() const { return float3(x, y, z); }
+		constexpr float3 V()   const { return float3(x, y, z); }
 
 
-		inline float Magnitude() const noexcept
+		float Magnitude() const noexcept
 		{
-#if USING( FASTMATH )
-			simde__m128 q2 = simde_mm_mul_ps(floats, floats);
-			q2 = simde_mm_hadd_ps(q2, q2);
-			q2 = simde_mm_hadd_ps(q2, q2);
-			return GetLast(q2);
-#else
-			return x * x + y * y + z * z + w * w;
-#endif
+			//if consteval
+			//{
+			//	auto m = sqrt(x * x + y * y + z * z + w * w);
+			//	return m;
+			//}
+			//else
+			{
+				simde__m128 q2 = simde_mm_mul_ps(floats, floats);
+				q2 = simde_mm_hadd_ps(q2, q2);
+				q2 = simde_mm_hadd_ps(q2, q2);
+				return GetLast(q2);
+			}
 		}
 
 
-		inline Quaternion& normalize() noexcept
+		Quaternion& normalize() noexcept
 		{
 			float mag2 = Magnitude();
 			if( mag2 != 0 && ( fabs( mag2 - 1.0f ) > .00001f ) )
 			{
-#if USING(FASTMATH)
-
-				simde__m128 rsq = simde_mm_rsqrt_ps(simde_mm_set1_ps(mag2));
-				floats = simde_mm_mul_ps(rsq, floats);
-#else
-				float mag  = sqrt( mag2 );
-				w = w / mag;
-				x = x / mag;
-				y = y / mag;
-				z = z / mag;
-#endif
+				if (std::is_constant_evaluated())
+				{
+					float mag = sqrt(mag2);
+					w = w / mag;
+					x = x / mag;
+					y = y / mag;
+					z = z / mag;
+				}
+				else
+				{
+					simde__m128 rsq = simde_mm_rsqrt_ps(simde_mm_set1_ps(mag2));
+					floats = simde_mm_mul_ps(rsq, floats);
+				}
+				
 			}
 			return *this;
 		}
 
 
-		inline Quaternion normal() const noexcept
+		Quaternion normal() const noexcept
 		{
 			float mag2 = Magnitude();
-			simde__m128 Res;
 			if (mag2 != 0 && (fabs(mag2 - 1.0f) > .00001f))
 			{
-#if USING(FASTMATH)
-
-				simde__m128 rsq = simde_mm_rsqrt_ps(simde_mm_set1_ps(mag2));
-				Res = simde_mm_mul_ps(rsq, floats);
-#else
-				float mag = sqrt(mag2);
-				w = w / mag;
-				x = x / mag;
-				y = y / mag;
-				z = z / mag;
-#endif
+				//if consteval
+				//{
+				//	float mag = sqrt(mag2);
+				//	return Quaternion{
+				//		.x = x / mag,
+				//		.y = y / mag,
+				//		.z = z / mag,
+				//		.w = w / mag
+				//	};
+				//}
+				//else
+				{
+					simde__m128 rsq = simde_mm_rsqrt_ps(simde_mm_set1_ps(mag2));
+					return simde_mm_mul_ps(rsq, floats);
+					
+				}
 			}
 			else
-				Res = floats;
-
-			return Res;
+				return *this;
 		}
 
 
-		inline void Zero() 
+		constexpr void Zero() 
 		{
-#if USING(FASTMATH)
-			floats = simde_mm_set1_ps(0);
-#else
-			x = 0;
-			y = 0;
-			z = 0;
-			w = 0;
-#endif
+			if (std::is_constant_evaluated())
+			{
+				x = 0;
+				y = 0;
+				z = 0;
+				w = 0;
+			}
+			else
+				floats = simde_mm_set1_ps(0);
 		}
 
-		static Quaternion Identity()
+		constexpr static Quaternion Identity()
 		{
 			Quaternion Q(0.0f, 0.0f, 0.0f, 1.0f);
 			return Q;
 		}
 
-		void Serialize(auto& ar)
+		constexpr void Serialize(auto& ar)
 		{
 			ar& floats;
 		}
@@ -2665,7 +2860,7 @@ namespace FlexKit
 			float x, y, z, w;
 		};
 
-		 simde__m128	floats;
+		 simde__m128 floats;
 	};
 
 
@@ -2703,7 +2898,7 @@ namespace FlexKit
 	}
 
 
-	FLEXKITAPI inline Quaternion Slerp(Quaternion P, Quaternion Q, float W)
+	inline Quaternion Slerp(Quaternion P, Quaternion Q, float W)
 	{
 		Quaternion Qout;
 
@@ -2743,17 +2938,17 @@ namespace FlexKit
 	/************************************************************************************************/
 	
 
-	FLEXKITAPI inline float3	Vect3ToFloat3(const Vect3 R3)  noexcept { return {R3[0], R3[1], R3[2]}; }
-	FLEXKITAPI inline Vect3	    Float3ToVect3(const float3 R3) noexcept { return {R3[0], R3[1], R3[2]}; }
+	inline float3	Vect3ToFloat3(const Vect3 R3)  noexcept { return {R3[0], R3[1], R3[2]}; }
+	inline Vect3	Float3ToVect3(const float3 R3) noexcept { return {R3[0], R3[1], R3[2]}; }
 	
-	FLEXKITAPI inline float4	Vect4ToFloat4(const Vect4  R4) noexcept { return {R4[0], R4[1], R4[2], R4[3]}; }
-	FLEXKITAPI inline Vect4	    Float4ToVect4(const float4 R4) noexcept { return {R4[0], R4[1], R4[2], R4[3]}; }
+	inline float4	Vect4ToFloat4(const Vect4  R4) noexcept { return {R4[0], R4[1], R4[2], R4[3]}; }
+	inline Vect4	Float4ToVect4(const float4 R4) noexcept { return {R4[0], R4[1], R4[2], R4[3]}; }
 
 
 	/************************************************************************************************/
 
 
-	FLEXKITAPI inline float Vect3FDot(const Vect3& lhs, const Vect3& rhs) noexcept
+	inline float Vect3FDot(const Vect3& lhs, const Vect3& rhs) noexcept
 	{
 		auto temp1 = simde_mm_set_ps(0, lhs.Vector[2], lhs.Vector[1], lhs.Vector[0]);
 		auto temp2 = simde_mm_set_ps(0, rhs.Vector[2], rhs.Vector[1], rhs.Vector[0]);
@@ -2767,7 +2962,7 @@ namespace FlexKit
 	/************************************************************************************************/
 
 
-	constexpr FLEXKITAPI inline float Vect4FDot(const Vect4 lhs, const Vect4 rhs)
+	constexpr inline float Vect4FDot(const Vect4 lhs, const Vect4 rhs)
 	{
 		if (std::is_constant_evaluated())
 		{
@@ -2847,7 +3042,7 @@ namespace FlexKit
 #pragma warning(push)
 #pragma warning(disable : 4324)
 	// Row Major
-	template<const int Width, const int Height, typename Ty = float>
+	template<const int Width, const int Height, typename Ty = float, bool Pad = false>
 	union Matrix
 	{
 	private:
@@ -2870,9 +3065,9 @@ namespace FlexKit
 		constexpr void helper_V(TY_tuple&& tuple, const std::integer_sequence<int, ints...> x) noexcept
 		{
 			auto setVector = [&](size_t idx, const auto& v)
-			{
-				Row(idx) = v;
-			};
+				{
+					Row(idx) = v;
+				};
 
 			(setVector(ints, std::get<ints>(tuple)), ...);
 		}
@@ -2924,31 +3119,32 @@ namespace FlexKit
 
 
 	public:
-		using THIS_TYPE		= const Matrix<Width, Height, Ty>;
-		using VectorView	= MatrixOptionalVectorData<Ty, Width* Height>;
+		using THIS_TYPE = const Matrix<Width, Height, Ty, Pad>;
+		using VectorType = Vect<Width, Ty, Pad>;
+		using VectorView = MatrixOptionalVectorData<Ty, Width * Height>;
 
-		constexpr Matrix()                                            = default;
-		constexpr Matrix(const THIS_TYPE& initial)                    = default;
+		constexpr Matrix() = default;
+		constexpr Matrix(const THIS_TYPE& initial) = default;
 
 		template<typename ... TY_ARGS>
 		constexpr explicit Matrix(const TY_ARGS& ... args) noexcept
 		{
-			const std::tuple tuple		= BuildTuple(args...);
+			const std::tuple tuple = BuildTuple(args...);
 			constexpr size_t valueCount = std::tuple_size_v<decltype(tuple)>;
-			constexpr auto indexes		= std::make_integer_sequence<int, valueCount>{};
+			constexpr auto indexes = std::make_integer_sequence<int, valueCount>{};
 
 			static_assert(valueCount <= Width * Height, "Input value count must be less than container size!");
 
 			helper_S(tuple, indexes);
 
 			auto setValue = [&](size_t idx, auto v)
-			{
-				const size_t x = idx % Width;
-				const size_t y = idx / Height;
-			
-				SetAt(x, y, v);
-			};
-			
+				{
+					const size_t x = idx % Width;
+					const size_t y = idx / Height;
+
+					SetAt(x, y, v);
+				};
+
 			for (size_t I = valueCount; I < Width * Height; I++)
 				setValue(I, 0.0f);
 		}
@@ -2972,113 +3168,54 @@ namespace FlexKit
 			Matrix out = *this;
 
 			for (auto& c : out.matrix)
-				for(auto& e : c)
+				for (auto& e : c)
 					e = e * rhs;
 
 			return out;
 		}
 
-		template< const int RHS_Height>
-		constexpr Matrix<Width, RHS_Height> operator * ( const Matrix<Width, RHS_Height>& rhs ) const noexcept
+		template<const int RHS_Height, bool RHS_Pad, typename RHS_TY>
+		constexpr auto operator * (const Matrix<Width, RHS_Height, RHS_TY, RHS_Pad>& rhs) const noexcept
 		{
-			static_assert(Width == RHS_Height, "ROW AND RHS COLS DO NOT MATCH" );
-			Matrix<Width, RHS_Height> out;
-			auto transposed = rhs.Transpose();
+			static_assert(Width == RHS_Height, "ROW AND RHS COLS DO NOT MATCH");
+			Matrix<Width, RHS_Height, Ty, RHS_Pad | Pad> out;
 
-			for( size_t i = 0; i < Width; ++i )
+			
+			auto helper_internal = []<int ... ints>(const std::index_sequence<ints...>&, const auto& action) noexcept
 			{
-				const auto& v = Row(i);
-				for( size_t i2 = 0; i2 < Height; ++i2 )
+				(action.template operator()<ints>(), ...);
+			};
+
+			auto helper = [&](const auto& action) noexcept
 				{
-					const auto v2 = transposed[i2];
-					out(i2, i) = v.Dot(v2);
-				}
+					constexpr size_t end = RHS_Height;
+					helper_internal(std::make_index_sequence<end>(), action);
+				};
+
+			for (size_t i = 0; i < Height; ++i)
+			{
+				auto v = VectorType::Zero();
+				const auto& r = Row(i);
+				
+				auto calculateRow = [&]<uint32_t i2>
+					{
+						const auto& t = rhs.Row(i2);
+						auto rp = r.BroadcastElement<i2>();
+
+						v.MAdd(t, rp);
+					};
+
+				helper(calculateRow);
+
+				out[i] = v;
 			}
 
 			return out;
 		}
 
-
-		constexpr Matrix<4, 4> operator * (const Matrix<4, 4>& rhs) const noexcept
+		constexpr THIS_TYPE& operator = (const THIS_TYPE& rhs) noexcept
 		{
-			if (std::is_constant_evaluated())
-			{
-				Matrix out;
-				const auto transposed = rhs.Transpose();
-
-				for (size_t x = 0; x < Width; ++x)
-				{
-					const auto&& ri = GetRow(x);
-
-					for (size_t y = 0; y < Height; ++y)
-					{
-						const auto cj = transposed.GetRow(y);
-						out.SetAt(y, x, Vect4FDot(ri, cj));
-					}
-				}
-
-				return out;
-			}
-			else
-			{
-				Matrix<4, 4, Ty> out;
-				out[0] =
-					Vect4(Row(0)[0]) * rhs.Row(0u) +
-					Vect4(Row(0)[1]) * rhs.Row(1u) +
-					Vect4(Row(0)[2]) * rhs.Row(2u) +
-					Vect4(Row(0)[3]) * rhs.Row(3u);
-
-				out[1] =
-					Vect4(Row(1)[0]) * rhs.Row(0u) +
-					Vect4(Row(1)[1]) * rhs.Row(1u) +
-					Vect4(Row(1)[2]) * rhs.Row(2u) +
-					Vect4(Row(1)[3]) * rhs.Row(3u);
-
-				out[2] =
-					Vect4(Row(2)[0]) * rhs.Row(0u) +
-					Vect4(Row(2)[1]) * rhs.Row(1u) +
-					Vect4(Row(2)[2]) * rhs.Row(2u) +
-					Vect4(Row(2)[3]) * rhs.Row(3u);
-
-				out[3] =
-					(Row(3u)[0u]) * rhs.Row(0u) +
-					(Row(3u)[1u]) * rhs.Row(1u) +
-					(Row(3u)[2u]) * rhs.Row(2u) +
-					(Row(3u)[3u]) * rhs.Row(3u);
-
-				return out;
-			}
-		}
-
-
-		constexpr Matrix<4, 4> operator + (const Matrix<4, 4>& rhs) const noexcept
-		{
-			if (std::is_constant_evaluated())
-			{
-				Matrix out;
-
-				for (size_t x = 0; x < Width; ++x)
-					for (size_t y = 0; y < Height; ++y)
-						out.SetAt(x, y, At(x, y) + rhs(x, y));
-
-				return out;
-			}
-			else
-			{
-				auto addRow = [&](size_t y) { return Row(y) + rhs.Row(y); };
-
-				return Matrix{
-					addRow(0),
-					addRow(1),
-					addRow(2),
-					addRow(3),
-				};
-			}
-		}
-
-		constexpr Matrix<4, 4>& operator = (const Matrix<4, 4>& rhs) noexcept
-		{
-			memcpy(&matrix, &rhs.matrix, sizeof(Matrix<4, 4>));
+			memcpy(&matrix, &rhs.matrix, sizeof(THIS_TYPE));
 			return *this;
 		}
 
@@ -3089,24 +3226,24 @@ namespace FlexKit
 		constexpr void		SetAt(const size_t x, const size_t y, const Ty val)	noexcept { matrix[y][x] = val; }
 
 #ifdef __cpp_multidimensional_subscript
-		constexpr		Ty& operator[] (const size_t x, const size_t y)			noexcept { return At(x,y); }
-		constexpr const	Ty&	operator[] (const size_t x, const size_t y) const	noexcept { return At(x, y); }
+		constexpr		Ty& operator[] (const size_t x, const size_t y)			noexcept { return At(x, y); }
+		constexpr const	Ty& operator[] (const size_t x, const size_t y) const	noexcept { return At(x, y); }
 #endif
 
-		constexpr 		Ty& operator() (const size_t x, const size_t y)			noexcept { return At(x,y); }
-		constexpr const	Ty&	operator() (const size_t x, const size_t y) const	noexcept { return At(x,y); }
+		constexpr 		Ty& operator() (const size_t x, const size_t y)			noexcept { return At(x, y); }
+		constexpr const	Ty& operator() (const size_t x, const size_t y) const	noexcept { return At(x, y); }
 
 
-		constexpr Vect<Width>&			operator[] (const int y)			{ return rows[y]; }
-		constexpr const Vect<Width>&	operator[] (const int y) const		{ return rows[y]; }
+		constexpr VectorType&		operator[] (const int y) { return rows[y]; }
+		constexpr const VectorType& operator[] (const int y) const { return rows[y]; }
 
-		constexpr Vect<Width>&			operator[] (const size_t i)         { return rows[i]; }
-		constexpr const Vect<Width>&	operator[] (const size_t i) const	{ return rows[i]; }
+		constexpr VectorType&		operator[] (const size_t i) { return rows[i]; }
+		constexpr const VectorType& operator[] (const size_t i) const { return rows[i]; }
 
-		operator        Ty* ()			noexcept { return (Ty*)matrix; }
+		operator Ty* ()			noexcept { return (Ty*)matrix; }
 		operator const  Ty* () const	noexcept { return (Ty*)matrix; }
 
-				Ty*	Data()			noexcept { return (Ty*)matrix; }
+		Ty* Data()			noexcept { return (Ty*)matrix; }
 		const	Ty* Data() const	noexcept { return (Ty*)matrix; }
 
 		void Serialize(auto& ar)
@@ -3117,10 +3254,10 @@ namespace FlexKit
 		constexpr static Matrix Identity() noexcept requires (Width == Height)
 		{
 			Matrix m = Zero();
-			
-			for(size_t i = 0u; i < Width; i++)
-				m(i,i) = static_cast<Ty>(1);
-			
+
+			for (size_t i = 0u; i < Width; i++)
+				m(i, i) = static_cast<Ty>(1);
+
 			return m;
 		}
 
@@ -3148,18 +3285,18 @@ namespace FlexKit
 		}
 
 
-		Vect<Width, Ty>&			Row(const size_t columnIdx)	noexcept
+		VectorType& Row(const size_t columnIdx)	noexcept
 		{
 			return rows[columnIdx];
 		}
 
-		const Vect<Width, Ty>&		Row(const size_t rowIdx) const noexcept
+		const VectorType& Row(const size_t rowIdx) const noexcept
 		{
 			return rows[rowIdx];
 		}
 
-		constexpr const Vect<Width, Ty>		GetRow(const size_t rowIdx)	const noexcept
-		{	
+		constexpr const VectorType	GetRow(const size_t rowIdx)	const noexcept
+		{
 			Vect<Width, Ty> out;
 			for (auto [idx, s] : zip(iota(0), matrix[rowIdx]))
 				out[idx] = s;
@@ -3179,7 +3316,7 @@ namespace FlexKit
 		}
 
 
-		constexpr Vect<Height, Ty> Column(const size_t columnIdx) noexcept
+		constexpr Vect<Height, Ty, Pad> Column(const size_t columnIdx) noexcept
 		{
 			auto gatherVector = [&]<size_t ... Sequence>(std::integer_sequence<size_t, Sequence...> sequence) -> Vect<Height>
 			{
@@ -3190,9 +3327,33 @@ namespace FlexKit
 		}
 
 
-		constexpr Matrix<Height, Width, Ty> Transpose() const noexcept
+		template<uint2 xy1, uint2 xy2>
+		constexpr auto Slice() const noexcept
 		{
-			Matrix<Height, Width, Ty> m_transposed;
+			constexpr uint2 wh = xy2 - xy1 + uint2{ 1, 1 };
+			Matrix<wh[0], wh[1], Ty> out;
+
+			for (uint32_t y = 0; y < wh[1]; y++)
+			{
+				for (uint32_t x = 0; x < wh[0]; x++)
+					out[x, y] = At(xy1[0] + x, xy1[1] + y);
+			}
+
+			return out;
+		}
+
+
+		[[nodiscard]] constexpr Ty Det() const noexcept
+		{
+			float out = (float)0;
+
+			return out;
+		}
+
+
+		constexpr Matrix<Height, Width, Ty, Pad> Transpose() const noexcept
+		{
+			Matrix<Height, Width, Ty, Pad> m_transposed;
 
 			for (size_t y = 0; y < Height; ++y)
 				for (size_t x = 0; x < Width; ++x)
@@ -3212,8 +3373,8 @@ namespace FlexKit
 			return Height;
 		}
 
-							Ty				matrix[Height][Width];	// Row Major
-							Vect<Width, Ty>	rows[Height];
+							Ty				matrix[Height][VectorType::size()];	// Row Major
+							VectorType		rows[Height];
 		NO_UNIQUE_ADDRESS	VectorView		vectorView;	// Optionally Exists, SIMD View
 	};
 
@@ -3265,7 +3426,7 @@ namespace FlexKit
 	/************************************************************************************************/
 
 
-	FLEXKITAPI inline float2 Mul(Matrix<2, 2, float>& LHS, float2& RHS)
+	inline float2 Mul(Matrix<2, 2, float>& LHS, float2& RHS)
 	{
 		float2 Out;
 
@@ -3276,7 +3437,7 @@ namespace FlexKit
 	}
 
 
-	FLEXKITAPI inline float3 Mul(Matrix<3, 3, float>& LHS, float3& RHS)
+	inline float3 Mul(Matrix<3, 3, float>& LHS, float3& RHS)
 	{
 		float3 Out;
 		simde__m128 Temp;
@@ -3296,14 +3457,15 @@ namespace FlexKit
 	/************************************************************************************************/
 
 
+	using float2x2 = Matrix<2,2>;
 	using float3x3 = Matrix<3,3>;
-	using float4x4 = Matrix<4,4>;
+	using float4x4 = Matrix<4,4, float, true>;
 
 	using float3x3_GPU = Matrix_GPU<float3x3>;
 	using float4x4_GPU = Matrix_GPU<float4x4>;
 
 
-	FLEXKITAPI inline float4x4 TranslationMatrix(float3 POS)
+	inline float4x4 TranslationMatrix(float3 POS)
 	{
 		float4x4 Out = float4x4::Identity();
 
@@ -3314,7 +3476,7 @@ namespace FlexKit
 	}
 
 
-	FLEXKITAPI inline float4x4 ScaleMatrix(float3 POS)
+	inline float4x4 ScaleMatrix(float3 POS)
 	{
 		float4x4 Out = float4x4::Identity();
 		Out(0, 0) = POS.x;
@@ -3325,7 +3487,7 @@ namespace FlexKit
 	}
 
 
-	FLEXKITAPI inline float3 ExtractTranslationVector(const float4x4& m)
+	inline float3 ExtractTranslationVector(const float4x4& m)
 	{
 		float3 out;
 		out.x = m[0][3];
@@ -3339,7 +3501,7 @@ namespace FlexKit
 	/************************************************************************************************/
 
 
-	FLEXKITAPI inline float CalcMatrixTrace( float in[Matrix_Size] )
+	inline float CalcMatrixTrace( float in[Matrix_Size] )
 	{
 		float sum = 0.0f;
 		for( size_t itr = 0; itr < Matrix_Size; itr++ )
@@ -3349,7 +3511,7 @@ namespace FlexKit
 	}
 
 
-	FLEXKITAPI inline float4x4 FastInverseNoScale(const float4x4 m)
+	inline float4x4 FastInverseNoScale(const float4x4 m)
 	{
 		float4x4 inverseRotation = m;
 		inverseRotation[0][3]   = 0.0f;
@@ -3423,37 +3585,16 @@ namespace FlexKit
 
 	int			Exp( int32_t Number, uint32_t exp );
 	Quaternion	MatrixToQuat(const Matrix<4,4>& );
-	void			NumberToString( int32_t n, std::string& _Dest );
-	int			Testing();
 
 
-	inline float3 GetTranslation(const float4x4&)
+	float3	GetTranslation(const float4x4&);
+	float	dot(const float3 lhs, const float3 rhs);
+	float	dot(const float4 lhs, const float4 rhs);
+
+	auto mul(const auto& a, const auto& b)
 	{
-		return float3{ 0, 0, 0 };
+		return a * b;
 	}
-
-	void printfloat2(const float2& in);
-	void printfloat3(const float3& in);
-	void printfloat4(const float4& in);
-	void printQuaternion(const Quaternion in);
-
-
-	inline float dot(const float3 lhs, const float3 rhs)
-	{
-		return DotProduct3(lhs, rhs);
-	}
-
-
-	inline float dot(const float4 lhs, const float4 rhs)
-	{
-		return DotProduct4(lhs, rhs);
-	}
-
-
-	/************************************************************************************************/
-
-
-	FLEXKITAPI float4x4		CreatePerspectiveRH(const float FOV, const float minZ, const float maxZ, const float aspectRatio);
 
 
 	/************************************************************************************************/
@@ -3463,47 +3604,25 @@ namespace FlexKit
 	Quaternion	Matrix2Quat				(const float4x4& M);
 	float4x4	Vector2RotationMatrix	(const float3& Forward, const float3& Up, const float3& Right);
 	Quaternion	Vector2Quaternion		(const float3& Forward, const float3& Up, const float3& Right);
+	Quaternion	PointAt					(float3 A, float3 B, const float3 UpV = { 0.0f, 1.0f, 0.0f });
+	float4x4	PerspectiveRH			(const float FOV, const float minZ, const float maxZ, const float aspectRatio);
 
 
 	/************************************************************************************************/
 
 
-	inline Quaternion PointAt(float3 A, float3 B, const float3 UpV = { 0.0f, 1.0f, 0.0f })
-	{
-		float3 Dir		        = (B - A).normal();
-		Dir                     = {Dir.z, Dir.y, -Dir.x};
-		const float3 DirXUpV	= Dir.cross(UpV);
-
-		return Vector2Quaternion(Dir, DirXUpV.cross(Dir), DirXUpV);
-	}
+	void NumberToString(int32_t n, std::string& _Dest);
 
 
-	/************************************************************************************************/
+	void printfloat2(const float2& in);
+	void printfloat3(const float3& in);
+	void printfloat4(const float4& in);
+	void printQuaternion(const Quaternion in);
 
-
-	inline std::ostream& operator << (std::ostream& stream, float2 xyz)
-	{
-		stream << "{ " << xyz.x << ", " << xyz.y << " }";
-		return stream;
-	}
-
-	inline std::ostream& operator << (std::ostream& stream, float3 xyz)
-	{
-		stream << "{ " << xyz.x << ", " << xyz.y << ", " << xyz.z << " }";
-		return stream;
-	}
-
-	inline std::ostream& operator << (std::ostream& stream, float4 xyz)
-	{
-		stream << "{ " << xyz.x << ", " << xyz.y << ", " << xyz.z << ", " << xyz.w << " }";
-		return stream;
-	}
-
-	inline std::ostream& operator << (std::ostream& stream, Quaternion q)
-	{
-		stream << "{ i * " << q.x << ", j * " << q.y << ", k * " << q.z << ", " << q.w << " }";
-		return stream;
-	}
+	std::ostream& operator << (std::ostream& stream, float2 xyz);
+	std::ostream& operator << (std::ostream& stream, float3 xyz);
+	std::ostream& operator << (std::ostream& stream, float4 xyz);
+	std::ostream& operator << (std::ostream& stream, Quaternion q);
 
 
 	/************************************************************************************************/
