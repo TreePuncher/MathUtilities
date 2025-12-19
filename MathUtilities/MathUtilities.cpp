@@ -27,7 +27,7 @@ namespace FlexKit
 		float3 QV = Q.XYZ();
 
 		float3 OP = PV.cross(QV);
-		float  IP = DotProduct3(PV, QV);
+		float  IP = PV.dot(QV);
 
 		float3  Vout = (PV * Q.w) + (QV * P.w) + OP;
 		float   Wout = P.w * Q.w - IP;
@@ -112,7 +112,7 @@ namespace FlexKit
 
 	float3 operator* (float s, float3 V) noexcept
 	{
-		return V * s;
+		return V * float3{ s };
 	}
 
 	

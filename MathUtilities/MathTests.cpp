@@ -96,14 +96,16 @@ void DotProductTest()
 {
 	std::print("\n\nVector Dot Product Test\n");
 
-	float3 v0{ 0, 1, 0 };
-	float3 v1{ 0, 0, 1 };
+	auto rv = rand();
+	Vect<4, float, false> v0{ rv, 1, 1, 1 };
+	Vect<4, float, false> v1{ 1, 1, 1, 1 };
 
 	float res = v0.dot(v1);
+	DebugBreak();
 
 	std::print("V0[0, 1, 0] . V1[0, 0, 1]\n");
 	std::print("Result {}\n", res);
-	std::print("Expected {}\n", 0);
+	std::print("Expected {}\n", rv + 4);
 }
 
 
@@ -176,9 +178,9 @@ void MatrixTransformTest()
 			0, 0, 0, 1
 		};
 
-	auto translation = TranslationMatrix({ 1, 2, 3 });
+	auto translation = TranslationMatrix({ 1, 0, 0 });
 
-	auto orientation = //Quaternion2Matrix(Quaternion(0, r, r));
+	auto orientation = //Quaternion2Matrix(Quaternion(0, r, 0));
 		float4x4{
 			1, 0, 0, 0,
 			0, 2, 0, 0,
@@ -206,7 +208,7 @@ void MatrixTransformTest()
 
 	std::print("v: [ {}, {}, {}, {} ]\n", v.x, v.y, v.z, v.w);
 
-	auto result = float3{ 10, 10, 10 } *(Quaternion(0, r, r) * float3(1, 0, 1));
+	auto result = float3{ 10, 10, 10 } * (Quaternion(0, r, r) * float3(1, 0, 1));
 	std::print("Result: [ {}, {}, {} ]\n", result.x, result.y, result.z);
 }
 
@@ -221,16 +223,77 @@ void MatrixInverseTest()
 		1, 0, 7, 8
 	};
 
-	float2x2 up = I.Slice<uint2{ 0, 0 }, uint2{ 1, 1 }>();
-	float2x2 ur = I.Slice<uint2{ 2, 0 }, uint2{ 3, 1 }>();
-	float2x2 ll = I.Slice<uint2{ 0, 2 }, uint2{ 1, 3 }>();
-	float2x2 lr = I.Slice<uint2{ 2, 2 }, uint2{ 3, 3 }>();
+	auto up = I.Slice<uint2{ 0, 0 }, uint2{ 1, 1 }>();
+	auto ur = I.Slice<uint2{ 2, 0 }, uint2{ 3, 1 }>();
+	auto ll = I.Slice<uint2{ 0, 2 }, uint2{ 1, 3 }>();
+	auto lr = I.Slice<uint2{ 2, 2 }, uint2{ 3, 3 }>();
 
 	up.Det();
 }
 
+struct Empty_t{};
+
 int main(const int argsN, const char* argsV[])
 {
+	Matrix<8, 4, float, true> T{
+		1,	 2, 3,	4,	1, 0, 0, 0,
+		5,	 3, 7,	8,	0, 1, 0, 0,
+		7,	1, 2, 1,	0, 0, 1, 0,
+		3,  18, 3, 1,	0, 0, 0, 1,
+	};
+
+	auto a = T.Slice < uint2{ 0, 0 }, uint2{ 3, 3 } > ();
+
+	2.0 * a;
+
+	T[1] -= T[0] * T[1][0];
+	T[2] -= T[0] * T[2][0];
+	T[3] -= T[0] * T[3][0];
+
+	T[1] /= T[1][1];
+	T[0] -= T[1] * T[0][1];
+	T[2] -= T[1] * T[2][1];
+	T[3] -= T[1] * T[3][1];
+
+	T[2] /= T[2][2];
+	T[0] -= T[2] * T[0][2];
+	T[1] -= T[2] * T[1][2];
+	T[3] -= T[2] * T[3][2];
+
+	T[3] /= T[3][3];
+	T[0] -= T[3] * T[0][3];
+	T[1] -= T[3] * T[1][3];
+	T[2] -= T[3] * T[2][3];
+
+
+	auto i = T.Slice<uint2{ 4, 0 },	uint2{ 7, 3 }>();
+
+	auto r = a * i;
+	auto r2 = i * float4{ 1, 1, 1, 1 };
+	auto r3 = a * r2;
+
+	/*
+	auto nullSpace = Matrix<2, 4, float, true>{
+		 3,  8,
+		 7,  2,
+		-1,  0,
+		 0, -1 };
+
+	auto n = Matrix<3, 2, float, true>{
+		1, 0, rand(), 
+		0, 1, -rand() };
+
+	auto o = Matrix<4, 2, float, true>{
+		1, 0, 3, 8, 
+		0, 1, 7, 2 };
+
+	auto res = nullSpace * n;
+	auto res2 = o * res;
+
+
+	std::print("{}, {}, {}\n", res2[0, 0], res2[1, 0], res2[2, 0]);
+	*/
+
 	//VectorMulTest();
 	//VectorHProductTest();
 	//VectorHSumTest();
