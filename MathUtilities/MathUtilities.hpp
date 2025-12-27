@@ -771,6 +771,39 @@ namespace FlexKit
 			return load;
 		}
 		*/
+
+		template<size_t idx>
+		static constexpr uint32_t GetSIMD128ShuffleMask() noexcept
+		{
+			auto GetIdx = []<size_t i>()
+			{
+				if (idx * 4 + i > SIZE)
+					return 0;
+				else
+					return idx % 4;
+			};
+
+			auto m = _MM_SHUFFLE(
+				GetIdx.template operator()<0>(),
+				GetIdx.template operator()<1>(),
+				GetIdx.template operator()<2>(),
+				GetIdx.template operator()<3>());
+
+			return 0;
+		}
+
+		template<size_t idx>
+		static constexpr uint32_t GetSIMD128Mask() noexcept
+		{
+			auto r = (SIZE - 4 * idx);
+			switch (r)
+			{
+			default:	return 0b0000;
+			case 1:		return 0b1110;
+			case 2:		return 0b1100;
+			case 3:		return 0b1000;
+			}
+		}
 	};
 
 	template<typename TY, bool PAD>
@@ -811,6 +844,19 @@ namespace FlexKit
 				memcpy(vector, v, sizeof(vector));
 			}
 		}
+
+		template<size_t i>
+		static constexpr uint32_t GetSIMD128ShuffleMask() noexcept
+		{
+			return 0b1110;
+		}
+
+		template<size_t i>
+		static constexpr uint32_t GetSIMD128Mask() noexcept
+		{
+			auto m = _MM_SHUFFLE(0, 0, 1, 0);
+			return m;
+		}
 	};
 
 	template<typename TY, bool PAD>
@@ -842,6 +888,19 @@ namespace FlexKit
 		auto SetSIMD(const simde__m128& vin, size_t idx = 0) noexcept
 		{
 			memcpy(&vector, &vin, sizeof(TY) * 2);
+		}
+
+		template<size_t i>
+		static constexpr uint32_t GetSIMD128ShuffleMask() noexcept
+		{
+			auto m = _MM_SHUFFLE(0, 0, 1, 0);
+			return m;
+		}
+
+		template<size_t i>
+		static constexpr uint32_t GetSIMD128Mask() noexcept
+		{
+			return 0b1100;
 		}
 	};
 
@@ -883,6 +942,19 @@ namespace FlexKit
 				memcpy(&vector, &vin, sizeof(TY) * 3);
 			}
 		}
+
+		template<size_t idx>
+		static constexpr uint32_t GetSIMD128ShuffleMask() noexcept
+		{
+			auto m = _MM_SHUFFLE(0, 2, 1, 0);
+			return m;
+		}
+
+		template<size_t i>
+		static constexpr uint32_t GetSIMD128Mask() noexcept
+		{
+			return 0b1000;
+		}
 	};
 
 	template<typename TY, bool PAD>
@@ -909,9 +981,23 @@ namespace FlexKit
 			return m128;
 		}
 
-		auto SetSIMD(simde__m128& vin, size_t idx = 0) noexcept requires(std::is_floating_point_v<TY>)
+		auto SetSIMD(const simde__m128& vin, size_t idx = 0) noexcept requires(std::is_floating_point_v<TY>)
 		{
 			m128 = vin;
+		}
+
+		template<size_t idx>
+		static constexpr uint32_t GetSIMD128ShuffleMask() noexcept
+		{
+			auto m = _MM_SHUFFLE(3, 2, 1, 0);
+
+			return m;
+		}
+
+		template<size_t i>
+		static constexpr uint32_t GetSIMD128Mask() noexcept
+		{
+			return 0b0000;
 		}
 	};
 
@@ -922,6 +1008,8 @@ namespace FlexKit
 		using VectorData<TY, SIZE, PAD>::vector;
 		using VectorData<TY, SIZE, PAD>::GetSIMD;
 		using VectorData<TY, SIZE, PAD>::SetSIMD;
+		using VectorData<TY, SIZE, PAD>::template GetSIMD128Mask;
+		using VectorData<TY, SIZE, PAD>::template GetSIMD128ShuffleMask;
 
 		using THISTYPE = Vect<SIZE, TY, PAD>;
 
@@ -1269,6 +1357,11 @@ namespace FlexKit
 
 
 		constexpr		TY& at(const size_t index) noexcept
+		{
+			return vector[index];
+		}
+
+		constexpr		TY at(const size_t index) const noexcept
 		{
 			return vector[index];
 		}
@@ -1788,12 +1881,12 @@ namespace FlexKit
 			{
 				if constexpr ((SIZE == 4) && std::is_same_v<float, TY>)
 				{
-					auto v = GetSIMD();
-					auto sq = simde_mm_mul_ps(v, v);
-					auto a = simde_mm_hadd_ps(sq, sq);
-					auto vsum = simde_mm_hadd_ps(a, a);
-					auto rsqr = simde_mm_rsqrt_ps(vsum);
-					auto res = simde_mm_mul_ps(v, simde_mm_shuffle_ps(rsqr, rsqr, _MM_SHUFFLE(0, 0, 0, 0)));
+					auto v		= GetSIMD();
+					auto sq		= simde_mm_mul_ps(v, v);
+					auto a		= simde_mm_hadd_ps(sq, sq);
+					auto vsum	= simde_mm_hadd_ps(a, a);
+					auto rsqr	= simde_mm_rsqrt_ps(vsum);
+					auto res	= simde_mm_mul_ps(v, simde_mm_shuffle_ps(rsqr, rsqr, _MM_SHUFFLE(0, 0, 0, 0)));
 
 					return res;
 				}
@@ -1832,12 +1925,12 @@ namespace FlexKit
 			{
 				if constexpr ((SIZE == 4) && std::is_same_v<float, TY>)
 				{
-					auto v = GetSIMD();
-					auto sq = simde_mm_mul_ps(v, v);
-					auto a = simde_mm_hadd_ps(sq, sq);
-					auto vsum = simde_mm_hadd_ps(a, a);
-					auto rsqr = simde_mm_rsqrt_ps(vsum);
-					auto res = simde_mm_mul_ps(v, simde_mm_shuffle_ps(rsqr, rsqr, _MM_SHUFFLE(0, 0, 0, 0)));
+					auto v		= GetSIMD();
+					auto sq		= simde_mm_mul_ps(v, v);
+					auto a		= simde_mm_hadd_ps(sq, sq);
+					auto vsum	= simde_mm_hadd_ps(a, a);
+					auto rsqr	= simde_mm_rsqrt_ps(vsum);
+					auto res	= simde_mm_mul_ps(v, simde_mm_shuffle_ps(rsqr, rsqr, _MM_SHUFFLE(0, 0, 0, 0)));
 
 					SetSIMD(res);
 				}
@@ -1970,6 +2063,84 @@ namespace FlexKit
 				v = (*this)[idx];
 			
 			return out;
+		}
+
+		constexpr THISTYPE Abs() const noexcept
+		{
+			if (std::is_constant_evaluated() || std::is_integral_v<TY>)
+			{
+				THISTYPE out;
+
+				for (size_t i = 0; i < SIZE; i++)
+					out[i] = std::abs(at(i));
+
+				return out;
+			}
+			else if (PAD || SIZE % 4 == 0)
+			{
+				THISTYPE result;
+				const auto zero = simde_mm_set1_ps(0.0f);
+
+				auto helper = [&]<int i>()
+				{
+					const auto a		= GetSIMD(i);
+					constexpr auto m	= this->template GetSIMD128Mask<i>();
+					const auto a_abs	= simde_x_mm_abs_ps(a);
+					const auto blended	= simde_mm_blend_ps(a_abs, zero, m);
+
+					result.SetSIMD(blended, i);
+				};
+
+				bchelper<SIZE>(helper);
+
+				return result;
+			}
+		}
+
+		constexpr THISTYPE Compare(const THISTYPE& rhs, const TY e) const noexcept
+		{
+			const auto diff = (*this - rhs).Abs();
+
+			if (std::is_constant_evaluated() || std::is_integral_v<TY> || !PAD)
+			{
+				THISTYPE out;
+
+				for (size_t i = 0; i < SIZE; i++)
+					out[i] = std::abs(at(i)) < e ? 0 : 1;
+
+				return out;
+			}
+			else if (PAD || SIZE % 4 == 0)
+			{
+				THISTYPE result;
+
+				const auto v_e	= simde_mm_set1_ps(e);
+				const auto one  = simde_mm_set1_ps(1.0f);
+				const auto z	= simde_mm_set1_ps(0.0f);
+
+				auto helper = [&]<int i>()
+				{
+					const		auto a			= diff.GetSIMD(i);
+					constexpr	auto m			= this->template GetSIMD128Mask<i>();
+					const		auto a_cmp		= simde_mm_cmp_ps(a, v_e, SIMDE_CMP_LE_OS);
+
+					if ((i + 1) * 4 <= SIZE)
+					{
+						const auto b = simde_mm_blendv_ps(z, one, a_cmp);
+						result.SetSIMD(b, i);
+					}
+					else
+					{
+						const auto b0 = simde_mm_blendv_ps(z, one, a_cmp);
+						const auto b1 = simde_mm_blend_ps(b0, z, m);
+						result.SetSIMD(b1, i);
+					}
+				};
+
+				bchelper<SIZE>(helper);
+
+				return result;
+			}
 		}
 
 		constexpr static const size_t size() noexcept
@@ -3684,6 +3855,15 @@ namespace FlexKit
 			return out;
 		}
 
+		constexpr THIS_TYPE Compare(const THIS_TYPE& rhs, const Ty epsilon) const noexcept
+		{
+			THIS_TYPE out;
+
+			for (size_t i = 0; i < RowCount(); i++)
+				out[i] = Row(i).Compare(rhs[i], epsilon);
+
+			return out;
+		}
 
 		constexpr Matrix<Rows, Columns, Ty, Pad> Transpose() const noexcept
 		{

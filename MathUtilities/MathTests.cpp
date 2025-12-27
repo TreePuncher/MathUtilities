@@ -58,6 +58,47 @@ void VectorHProductTest()
 }
 
 
+void VectorCmpTest()
+{
+	const float e = 0.01f;
+
+	std::print("\n\nVector Mul Test\n");
+	Vect<5, float, true> v0{ 0, 1, 2, 3, 4 };
+	Vect<5, float, true> v1{ 0, 1.1, 1.9999, 3.3, 4.001 };
+
+	std::print("V0: ");
+	for (auto n : v0)
+		std::print("{} ", n);
+
+	std::print("\nV1: ");
+	for (auto n : v1)
+		std::print("{} ", n);
+
+	auto res = v0.Compare(v1, e);
+	std::print("\nEpsilon: {}\n", e);
+	std::print("Results: ");
+	for (auto n : res)
+		std::print("{} ", n);
+	
+	int x = 0;
+}
+
+void MatrixCmpTest()
+{
+	std::print("\nMatrix Comparison Test\n");
+	const float4x4 m0 = float4x4::Identity();
+	const float4x4 m1 = float4x4::Identity() * (1.000999999f);
+
+	auto res = m0.Compare(m1, 0.001f);
+	std::print("[{}, {}, {}, {}]\n", res[0][0], res[0][1], res[0][2], res[0][3]);
+	std::print("[{}, {}, {}, {}]\n", res[1][0], res[1][1], res[1][2], res[1][3]);
+	std::print("[{}, {}, {}, {}]\n", res[2][0], res[2][1], res[2][2], res[2][3]);
+	std::print("[{}, {}, {}, {}]\n", res[3][0], res[3][1], res[3][2], res[3][3]);
+
+	int x = 0;
+}
+
+
 void VectorMulTest()
 {
 	std::print("\n\nVector Mul Test\n");
@@ -235,64 +276,8 @@ struct Empty_t{};
 
 int main(const int argsN, const char* argsV[])
 {
-	Matrix<8, 4, float, true> T{
-		1,	 2, 3,	4,	1, 0, 0, 0,
-		5,	 3, 7,	8,	0, 1, 0, 0,
-		7,	1, 2, 1,	0, 0, 1, 0,
-		3,  18, 3, 1,	0, 0, 0, 1,
-	};
-
-	auto a = T.Slice < uint2{ 0, 0 }, uint2{ 3, 3 } > ();
-
-	2.0 * a;
-
-	T[1] -= T[0] * T[1][0];
-	T[2] -= T[0] * T[2][0];
-	T[3] -= T[0] * T[3][0];
-
-	T[1] /= T[1][1];
-	T[0] -= T[1] * T[0][1];
-	T[2] -= T[1] * T[2][1];
-	T[3] -= T[1] * T[3][1];
-
-	T[2] /= T[2][2];
-	T[0] -= T[2] * T[0][2];
-	T[1] -= T[2] * T[1][2];
-	T[3] -= T[2] * T[3][2];
-
-	T[3] /= T[3][3];
-	T[0] -= T[3] * T[0][3];
-	T[1] -= T[3] * T[1][3];
-	T[2] -= T[3] * T[2][3];
-
-
-	auto i = T.Slice<uint2{ 4, 0 },	uint2{ 7, 3 }>();
-
-	auto r = a * i;
-	auto r2 = i * float4{ 1, 1, 1, 1 };
-	auto r3 = a * r2;
-
-	/*
-	auto nullSpace = Matrix<2, 4, float, true>{
-		 3,  8,
-		 7,  2,
-		-1,  0,
-		 0, -1 };
-
-	auto n = Matrix<3, 2, float, true>{
-		1, 0, rand(), 
-		0, 1, -rand() };
-
-	auto o = Matrix<4, 2, float, true>{
-		1, 0, 3, 8, 
-		0, 1, 7, 2 };
-
-	auto res = nullSpace * n;
-	auto res2 = o * res;
-
-
-	std::print("{}, {}, {}\n", res2[0, 0], res2[1, 0], res2[2, 0]);
-	*/
+	VectorCmpTest();
+	MatrixCmpTest();
 
 	//VectorMulTest();
 	//VectorHProductTest();
